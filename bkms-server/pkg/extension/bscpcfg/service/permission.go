@@ -22,20 +22,25 @@ import (
 	"context"
 
 	"github.com/pkg/errors"
-	"github.com/spf13/cast"
+	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkiam"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkcc"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/iamscope"
 	bscpapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bscp"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/metrics"
 )
 
-// addBSCPPermissions 刷新 BSCP 权限范围到 workspace 的权限组合中
+// addBSCPPermissions 将 BSCP App 加入 workspace 的权限范围
+//
+// 分级管理员是覆盖写入，因此按本地数据重建所有平台的授权范围，并带上本次的 BSCP App（其绑定记录尚未写入）。
+//
+// 读取的模型：app、bscpcfg env binding。
 func addBSCPPermissions(
 	ctx context.Context,
+	db *mongo.Database,
 	ws *workspace.Workspace,
 	bscpApp *bscpapi.App,
 ) (err error) {
@@ -45,29 +50,17 @@ func addBSCPPermissions(
 		}
 	}()
 
-	client, err := bkcc.New(auth.MustGetUser(ctx))
+	workspaceData, err := iamscope.Build(ctx, db, *ws)
 	if err != nil {
-		return errors.Wrap(err, "initial bkcc client")
+		return errors.Wrapf(err, "build iam data of workspace %s", ws.ID)
 	}
-	business, err := client.GetBusinessByID(ctx, cast.ToInt64(ws.BkSystems.BkCCBizID))
-	if err != nil {
-		return errors.Wrapf(err, "get business by id %s", ws.BkSystems.BkCCBizID)
-	}
-
-	workspaceData := bkiam.WorkspaceData{
-		WorkspaceID:   ws.ID,
-		WorkspaceName: ws.DisplayName,
-		BSCP: &bkiam.BSCPOptions{
+	if workspaceData.BSCP == nil {
+		workspaceData.BSCP = &bkiam.BSCPOptions{
 			BizID:   ws.BkSystems.BkCCBizID,
-			BizName: business.BizName,
-			Services: []bkiam.BSCPService{
-				{
-					ID:   bscpApp.ID,
-					Name: bscpApp.Name,
-				},
-			},
-		},
+			BizName: iamscope.BizName(ctx, *ws),
+		}
 	}
+	workspaceData.BSCP.Services = withBSCPService(workspaceData.BSCP.Services, bscpApp)
 
 	// 新增管理员权限范围
 	permMgr := perm.NewManager()
@@ -81,4 +74,12 @@ func addBSCPPermissions(
 	}
 
 	return nil
+}
+
+// withBSCPService 返回加入 bscpApp 后的服务列表，已存在时原样返回
+func withBSCPService(services []bkiam.BSCPService, bscpApp *bscpapi.App) []bkiam.BSCPService {
+	if lo.ContainsBy(services, func(svc bkiam.BSCPService) bool { return svc.ID == bscpApp.ID }) {
+		return services
+	}
+	return append(services, bkiam.BSCPService{ID: bscpApp.ID, Name: bscpApp.Name})
 }

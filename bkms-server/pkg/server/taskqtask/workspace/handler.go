@@ -20,16 +20,15 @@ package workspace
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cast"
 
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkiam"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/iamscope"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkmonitor"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
@@ -93,37 +92,31 @@ func activateWorkspace(
 	bkmProject *bkmonitor.Space,
 ) error {
 	permMgr := perm.NewManager()
+	db := database.DB()
 
-	// 给空间角色加上权限
-	workspaceAuthData := bkiam.WorkspaceData{
-		WorkspaceID:   ws.ID,
-		WorkspaceName: ws.DisplayName,
-		BKMonitor: &bkiam.BKMonitorOptions{
-			SpaceID:   fmt.Sprintf("%d", bkmProject.ID),
-			SpaceName: bkmProject.SpaceName,
-		},
-		BKLog: &bkiam.BKLogOptions{
-			SpaceID:   fmt.Sprintf("%d", bkmProject.ID),
-			SpaceName: bkmProject.SpaceName,
-		},
+	// 给空间角色加上监控/日志权限；分级管理员是覆盖写入，需带上空间已关联的所有平台
+	ws.BkSystems.BkLogProjectID = cast.ToString(bkmProject.ID)
+	ws.BkSystems.BkMonitorProjectID = cast.ToString(bkmProject.ID)
+	workspaceAuthData, err := iamscope.Build(ctx, db, *ws)
+	if err != nil {
+		return errors.Wrapf(err, "build iam data of workspace %s", ws.ID)
 	}
-	if err := permMgr.UpdateWorkspaceAdmin(ctx, workspaceAuthData); err != nil {
+	workspaceAuthData.BKMonitor.SpaceName = bkmProject.SpaceName
+	workspaceAuthData.BKLog.SpaceName = bkmProject.SpaceName
+	if err = permMgr.UpdateWorkspaceAdmin(ctx, workspaceAuthData); err != nil {
 		return errors.Wrapf(err, "update workspace admin %s", ws.ID)
 	}
-	if err := permMgr.UpdateWorkspaceScopeBuiltinRoles(ctx, workspaceAuthData); err != nil {
+	if err = permMgr.UpdateWorkspaceScopeBuiltinRoles(ctx, workspaceAuthData); err != nil {
 		return errors.Wrapf(err, "update workspace scope builtin roles %s", ws.ID)
 	}
 
-	// 更新工作空间的监控、日志信息，调整状态为就绪
+	// 写入监控、日志信息，调整状态为就绪
 	ws.State = workspace.StateReady
-	ws.BkSystems.BkLogProjectID = cast.ToString(bkmProject.ID)
-	ws.BkSystems.BkMonitorProjectID = cast.ToString(bkmProject.ID)
-	if err := workspace.Update(ctx, workspaceStore, ws); err != nil {
+	if err = workspace.Update(ctx, workspaceStore, ws); err != nil {
 		return err
 	}
 
 	// 确保空间下的所有环境都有对应 ApmApp, 并添加 APM 相关环境变量
-	db := database.DB()
 	userGroupService := bkmmodel.NewUserGroupService(db)
 	apmService := bkmmodel.NewApmService(db)
 

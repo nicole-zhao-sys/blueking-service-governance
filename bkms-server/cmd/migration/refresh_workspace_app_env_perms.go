@@ -25,19 +25,13 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
-	"github.com/spf13/cast"
 	"github.com/spf13/cobra"
-	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkiam"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
-	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
-	bscpcfgmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/bscpcfg/model"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkcc"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/iamscope"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
@@ -115,7 +109,7 @@ func refreshWorkspaceAppEnvPerms(
 		}
 		// 应用、BSCP 绑定以及分级管理员与用户组记录按租户存储，切到该 workspace 所属租户
 		wsCtx := store.ScopeToTenant(ctx, ws.TenantID)
-		if data.BSCP, err = buildBSCPOptions(wsCtx, db, ws); err != nil {
+		if data.BSCP, err = iamscope.BSCPOptions(wsCtx, db, ws); err != nil {
 			log.Errorf(ctx, "workspace %s build bscp options failed: %v", ws.ID, err)
 			failedIDs = append(failedIDs, ws.ID)
 			continue
@@ -200,60 +194,4 @@ func listWorkspacesToRefresh(
 		log.Infof(ctx, "workspace %s is initializing, skipping", ws.ID)
 	}
 	return workspaces, nil
-}
-
-// buildBSCPOptions 根据 workspace 下应用的 BSCP 环境绑定重建 BSCP 授权范围，未接入 BSCP 时返回 nil。
-//
-// BSCP App 的 IAM 资源 ID 为绑定记录中的 bscpAppID，名称为 bkms 应用 ID。
-//
-// 读取的模型：app、bscpcfg env binding。
-func buildBSCPOptions(ctx context.Context, db *mongo.Database, ws workspace.Workspace) (*bkiam.BSCPOptions, error) {
-	if ws.BkSystems.BkCCBizID == "" || ws.BkSystems.BkBSCPProjectID == "" {
-		return nil, nil
-	}
-
-	apps, err := store.Of(db, bkmsapp.AppMeta).List(ctx, bkmsapp.InWorkspace(ws.ID))
-	if err != nil {
-		return nil, errors.Wrapf(err, "list apps of workspace %s", ws.ID)
-	}
-	appIDs := lo.Map(apps, func(app bkmsapp.Application, _ int) string { return app.ID })
-	if len(appIDs) == 0 {
-		return nil, nil
-	}
-	bindings, err := store.Of(db, bscpcfgmodel.EnvBindingMeta).
-		List(ctx, store.Where("appID", bson.M{"$in": appIDs}))
-	if err != nil {
-		return nil, errors.Wrapf(err, "list bscp env bindings of workspace %s", ws.ID)
-	}
-	if len(bindings) == 0 {
-		return nil, nil
-	}
-
-	services := lo.UniqBy(
-		lo.Map(bindings, func(b bscpcfgmodel.EnvBinding, _ int) bkiam.BSCPService {
-			return bkiam.BSCPService{ID: b.BscpAppID, Name: b.AppID}
-		}),
-		func(svc bkiam.BSCPService) string { return svc.ID },
-	)
-	return &bkiam.BSCPOptions{
-		BizID:    ws.BkSystems.BkCCBizID,
-		BizName:  getBizName(ctx, ws),
-		Services: services,
-	}, nil
-}
-
-// getBizName 查询业务名称；名称仅用于权限中心展示，查询失败时退化为业务 ID
-func getBizName(ctx context.Context, ws workspace.Workspace) string {
-	bizID := ws.BkSystems.BkCCBizID
-	client, err := bkcc.New(auth.User{ID: ws.Creator})
-	if err != nil {
-		log.Warnf(ctx, "workspace %s init bkcc client failed, use biz id as name: %v", ws.ID, err)
-		return bizID
-	}
-	business, err := client.GetBusinessByID(ctx, cast.ToInt64(bizID))
-	if err != nil {
-		log.Warnf(ctx, "workspace %s get business %s failed, use biz id as name: %v", ws.ID, bizID, err)
-		return bizID
-	}
-	return business.BizName
 }

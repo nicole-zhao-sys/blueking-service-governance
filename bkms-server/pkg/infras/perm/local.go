@@ -346,7 +346,7 @@ func (m *LocalManager) CreateWorkspaceAdmin(
 			// 历史兼容 quirk：BCS.ProjectName 取 bkCIProjectID 而非 bcsProjectID。
 			ProjectName: bkCIProjectID,
 		},
-		BKRepo: bkRepoOptions(bkRepoProjectID),
+		BKRepo: BKRepoOptions(bkRepoProjectID),
 	}
 	if _, err := m.svc.CreateWorkspaceAdmin(ctx, data, users); err != nil {
 		return errors.Wrap(err, "create workspace admin")
@@ -374,7 +374,7 @@ func (m *LocalManager) CreateWorkspaceScopeBuiltinRoles(
 			// 历史兼容 quirk：BCS.ProjectName 取 bkCIProjectID 而非 bcsProjectID。
 			ProjectName: bkCIProjectID,
 		},
-		BKRepo: bkRepoOptions(bkRepoProjectID),
+		BKRepo: BKRepoOptions(bkRepoProjectID),
 	}
 	if _, err := m.svc.CreateWorkspaceScopeBuiltinRoles(ctx, data); err != nil {
 		return errors.Wrap(err, "create workspace builtin roles")
@@ -382,9 +382,9 @@ func (m *LocalManager) CreateWorkspaceScopeBuiltinRoles(
 	return nil
 }
 
-// bkRepoOptions 生成角色的制品库权限范围；独立部署的制品库未接入权限中心，不授予制品库权限，
+// BKRepoOptions 生成角色的制品库权限范围；独立部署的制品库未接入权限中心，不授予制品库权限，
 // 制品库成员需在制品库侧自行管理
-func bkRepoOptions(bkRepoProjectID string) *bkiam.BKRepoOptions {
+func BKRepoOptions(bkRepoProjectID string) *bkiam.BKRepoOptions {
 	if !config.G.FeatureIntegrations.DisableIndependentBkRepo {
 		return nil
 	}

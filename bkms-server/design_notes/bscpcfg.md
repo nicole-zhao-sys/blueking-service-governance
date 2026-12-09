@@ -104,7 +104,7 @@ graph TD
 
 - Credential 在**项目级别**管理（固定名称 `bkms-credential`），绑定 BSCP 项目时创建并存入 workspace 的 `BkSystems.BscpCredentialID / BscpToken`。
 - 刷新 Credential scope 时只遍历当前项目下的 App，避免跨项目影响；scope 规则为「App 名称 + `/**`」。
-- 创建环境绑定后，通过 `addBSCPPermissions` 把 BSCP App 追加到 workspace 的 IAM 权限组合（管理员与内置角色），只增不删。
+- 创建环境绑定前，通过 `addBSCPPermissions` 把 BSCP App 加入 workspace 的 IAM 权限组合（管理员与内置角色）。分级管理员授权范围是覆盖写入，因此由 `iamscope.Build` 按本地数据重建所有平台（蓝盾、容器、制品库、监控、日志及已绑定的 BSCP App）后再写入，用户组授权只追加不删除。
 
 ---
 

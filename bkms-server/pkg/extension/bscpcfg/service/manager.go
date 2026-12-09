@@ -49,6 +49,7 @@ var (
 type Manager struct {
 	client bscpapi.ConfigClient
 
+	db          *mongo.Database
 	metadata    *model.MetadataStore
 	envBindings *model.EnvBindingStore
 }
@@ -65,6 +66,7 @@ func NewManager(
 
 	return &Manager{
 		client:      configClient,
+		db:          db,
 		metadata:    store.Of(db, model.MetadataMeta),
 		envBindings: store.Of(db, model.EnvBindingMeta),
 	}, nil
@@ -163,7 +165,7 @@ func (m *Manager) CreateEnvBinding(
 	}
 
 	// 3.1 刷新 workspace 权限范围（将 BSCP App 加入 IAM 权限组合）
-	if err = addBSCPPermissions(ctx, params.Workspace, bscpApp); err != nil {
+	if err = addBSCPPermissions(ctx, m.db, params.Workspace, bscpApp); err != nil {
 		return nil, errors.Wrap(err, "refresh bscpcfg permissions")
 	}
 
